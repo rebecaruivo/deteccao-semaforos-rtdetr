@@ -1,156 +1,94 @@
-> ## 📌 Autoria e divisão do trabalho
->
-> Este repositório tem duas partes, separadas também no histórico do git:
->
-> | Parte | Autor | Commits |
-> |---|---|---|
-> | **Base do projeto** (pré-existente) | Igor Gonçalves ([@Bolodarie](https://github.com/Bolodarie/traffic-lights-pro)) | os 9 primeiros commits, de 04/12/2025 |
-> | **Melhorias e continuidade** (trabalho avaliado) | João Lucas Morais Ortiz | commits de 2026 em diante |
-> | **Avaliação, correção do dataset e fine-tuning** | Rebeca ([@rebecaruivo](https://github.com/rebecaruivo)) | ver [Revisão de dezembro de 2026](#-revisão-de-dezembro-de-2026-avaliação) |
->
-> Detalhes na seção [Contribuições de João Lucas Morais Ortiz](#-contribuições-de-joão-lucas-morais-ortiz) no fim deste arquivo.
+# 🚦 Detecção de semáforos com RT-DETR: avaliação com gabarito e ajuste fino no LISA
 
-# 🚦 Traffic Light Detection com RT-DETR (Transformer)
+Detecção e classificação de cor de semáforos em vídeo de direção, com escolha do semáforo que vale para a faixa do carro (TARGET).
 
-Este projeto implementa um sistema de detecção e classificação de semáforos em tempo real utilizando **Deep Learning** e **Computer Vision**. 
+Este repositório é a minha continuação de um projeto que já existia (créditos no [fim da página](#origem-do-projeto-e-créditos)).
+Quando entrei, o sistema media **velocidade**, mas não **acerto**: nenhuma demo tinha gabarito, o modelo era o pré-treinado
+no COCO e a cor vinha de uma regra de HSV. Meu trabalho foi criar a régua, corrigir o dataset, ajustar o modelo e
+medir cada decisão.
 
-Diferente de abordagens clássicas de classificação (que apenas dizem a cor de uma imagem recortada), este projeto utiliza um **Vision Transformer (RT-DETR)** para localizar múltiplos semáforos na cena completa e identificar seus estados (Verde, Vermelho, Amarelo) simultaneamente.
+## Resultado
 
-## Resultados em resumo (dez/2026)
-
-Medidos nas sequências oficiais de teste do LISA (2.491 imagens de dia, 3.594 de noite), com gabarito.
-"Ponta a ponta" = semáforos encontrados **e** com a cor certa. Detalhes e metodologia: [`docs/avaliacao.md`](docs/avaliacao.md).
+Medido nas sequências oficiais de teste do LISA (2.491 imagens de dia, 3.594 de noite).
+"Ponta a ponta" = semáforo encontrado **e** com a cor certa.
 
 | Configuração | Ponta a ponta, dia / noite | Tempo por imagem |
 |---|---|---|
-| RT-DETR-L do COCO + cor por HSV (demos anteriores) | 41% / 26% | — |
-| RT-DETR-L ajustado no LISA, 640 px | 67–69% / 60–68% | 32 ms (RTX 5060 Ti) · 470 ms (CPU, OpenVINO FP32) |
-| RT-DETR-L ajustado no LISA, 960 px | 72% / 64% | 44 ms (RTX 5060 Ti) |
-| RT-DETR-L ajustado no LISA, 960 px + recortes ampliados (`--tiles 2`) | 76% / 73% | 216 ms (RTX 5060 Ti) |
+| Ponto de partida: RT-DETR-L do COCO + cor por HSV | 41% / 26% | — |
+| Ajustado no LISA, 640 px | 67–69% / 60–68% | 32 ms (RTX 5060 Ti) · 470 ms (CPU, OpenVINO FP32) |
+| Ajustado no LISA, 960 px | 72% / 64% | 44 ms (RTX 5060 Ti) |
+| **Ajustado no LISA, 960 px + recortes ampliados** | **76% / 73%** | 216 ms (RTX 5060 Ti) |
 
-- A cor dada pelo modelo está certa em 99,8% dos semáforos encontrados.
-- O gargalo são semáforos minúsculos à noite (10–16 px). Treinar com imagem maior (960 ou 1280 px) não os melhora; recortes ampliados na inferência sim (32% → 47% à noite), ao custo de ~5× o tempo.
-- Em CPU, OpenVINO FP32 mantém o acerto e é 35% mais rápido que o PyTorch; o INT8 perde ~30% de detecção.
-- O sistema completo (detecção, rastreamento, faixa e alvo) roda a ~25 quadros por segundo numa GPU T4.
+- A cor dada pelo modelo está certa em **99,8%** dos semáforos encontrados (o HSV errava metade dos verdes de dia).
+- Quando o sistema aponta um TARGET, acerta em **94%** dos casos conferidos, e passou a decidir em **60%** dos quadros com semáforo para o carro (antes 15%).
+- O sistema completo (detecção, rastreamento, faixa e TARGET) roda a ~25 quadros por segundo numa GPU T4.
 
-## 🎯 Objetivo
-O projeto foi desenvolvido como parte de um estudo prático sobre **Transformers Visuais**, migrando de arquiteturas CNN tradicionais (como ResNet) para modelos de detecção de objetos de última geração (SOTA).
+Metodologia e números completos: [`docs/avaliacao.md`](docs/avaliacao.md).
 
-**Principais Funcionalidades:**
-- 🧹 **Pipeline de Engenharia de Dados:** Conversão automática do dataset LISA (CSV/Anotações complexas) para o formato padrão YOLO/Detection.
-- 🧠 **Treinamento com RT-DETR:** Utilização da biblioteca Ultralytics para Fine-Tuning do modelo `rtdetr-l` (Large).
-- 🎥 **Inferência em Vídeo:** Script para processamento de vídeos reais com visualização de bounding boxes em tempo real.
+## O que eu fiz
 
-## 🛠️ Stack Tecnológico
-* **Linguagem:** Python 3.10
-* **Core:** [Ultralytics](https://github.com/ultralytics/ultralytics) (RT-DETR)
-* **Visão Computacional:** OpenCV
-* **Manipulação de Dados:** Pandas, Scikit-Learn
-* **Dataset:** LISA Traffic Light Dataset
+### 1. Corrigi o dataset
+O conversor do LISA tinha três problemas que inflavam as métricas e confundiam o treino:
+- **duas caixas por semáforo** (lia as anotações do semáforo inteiro e da lâmpada juntas);
+- **vazamento entre treino e validação** (separação aleatória por quadro, com quadros quase idênticos dos dois lados); passei a separar **por clipe**;
+- **teste oficial misturado ao treino**; agora as sequências de teste ficam só no teste, separadas em dia e noite.
 
-## 📂 Estrutura do Projeto
+### 2. Criei a avaliação com gabarito
+`evaluate.py` e `eval_metrics.py`: AP50 de detecção, mAP50 por cor, precisão, recall e acerto de cor no ponto de operação do vídeo,
+recall por tamanho de semáforo e tempo por imagem, comparando modelos nas mesmas imagens. Um experimento de controle
+(caixas do modelo novo, cor do HSV antigo) separou quanto do ganho vinha de **encontrar** melhor e quanto de **classificar a cor** melhor.
 
-```text
-├── convert_lisa_to_detection.py  # Script de ETL: Converte anotações do LISA para .txt (YOLO format)
-├── train_detection.py            # Script de configuração e treinamento do modelo
-├── run_video_detection.py        # Script de inferência (aplica o modelo em vídeos)
-├── requirements.txt              # Dependências do projeto
-└── README.md                     # Documentação
-```
+### 3. Ajustei o modelo e testei cada hipótese
+- Ajuste fino do RT-DETR-L no LISA (Colab e Kaggle), com receita fixa para comparações justas.
+- **640 × 960 × 1280 px**: treinar com imagem maior melhora os semáforos médios e grandes, mas não os pequenos. 960 px é o ponto de equilíbrio.
+- **Recortes ampliados na inferência** (`tiling.py`): primeiro experimento a melhorar os semáforos minúsculos à noite (**32% → 47%**).
+- **CPU**: OpenVINO FP32 mantém o acerto e é 35% mais rápido que o PyTorch; INT8 calibrado no LISA perde ~30% de detecção. Recomendação documentada para cada caso.
 
-🚀 Como Rodar o Projeto
-1. Instalação
-Clone o repositório e instale as dependências:
+### 4. Inspecionei os erros
+`inspecionar_erros.py` gera pranchas com falsos positivos e semáforos perdidos. A inspeção mostrou que a maior parte
+dos "falsos positivos" do dia são semáforos reais sem anotação: a precisão medida é um limite inferior.
 
-Bash
+### 5. Melhorei e conferi a escolha do TARGET
+- **Memória da faixa** (`LaneTracker`): a referência da faixa fica disponível em 69% das inferências da demo (antes 14%).
+- Modo **faixa ou centro da imagem**, escolhido por **conferência às cegas** (`conferencia_cega.py`) de 186 quadros dos vídeos do LISA,
+  sem saber qual modo gerou cada imagem. Virou o padrão. (A conferência foi feita com apoio de IA; uma conferência humana de uma amostra é a validação natural.)
 
-pip install -r requirements.txt
-2. Preparação dos Dados
-Este projeto utiliza o LISA Traffic Light Dataset.
+### 6. Medi a incerteza
+- `bootstrap.py`: intervalo de confiança de 95% por bootstrap **em blocos** (quadros vizinhos não são independentes) e comparação pareada entre configurações.
+- `docs/protocolo_avaliacao.md`: decisões tomadas na validação, teste medido uma vez.
+- `convert_bosch_to_detection.py`: conversor do Bosch Small Traffic Lights, com validação por trechos, para ter mais dados independentes e mais semáforos pequenos.
 
-Baixe o dataset e extraia para a pasta data/archive.
+## Como rodar
 
-Execute o script de conversão para organizar as pastas e gerar os labels:
-
-Bash
-
-python convert_lisa_to_detection.py
-Isso criará a pasta data/detection_dataset pronta para o treino.
-
-3. Treinamento
-Para iniciar o treinamento do RT-DETR (Transfer Learning):
-
-Bash
-
-python train_detection.py
-Nota: O script está configurado para detectar GPU automaticamente. Se não houver, rodará em CPU (mais lento).
-
-4. Teste / Inferência
-Para testar o modelo treinado em um vídeo MP4:
-
-Bash
-
-python run_video_detection.py --video seu_video_teste.mp4
-📊 Resultados e Métricas
-O modelo é treinado para detectar 3 classes principais:
-
-0: Green (Verde)
-
-1: Red (Vermelho)
-
-2: Yellow (Amarelo)
-
----
-
-## 🧩 Contribuições de João Lucas Morais Ortiz
-
-### O que já existia (base de Igor Gonçalves)
-- `convert_lisa_to_detection.py`: ETL do dataset LISA para o formato YOLO/Detection.
-- `train_detection.py`: fine-tuning do RT-DETR-L com Ultralytics.
-- `run_video_detection.py` (versão original, ~36 linhas): inferência frame a frame com `model.predict` e `results[0].plot()`, com caminho de vídeo fixo no código.
-- `requirements.txt` e a primeira parte deste README.
-
-### O que foi adicionado neste trabalho
-
-| Arquivo | Situação | O que faz |
-|---|---|---|
-| `lane_detection.py` | **novo** | Detecção da faixa do próprio veículo (ego-lane) com Canny + Transformada de Hough. |
-| `run_video_detection.py` | **reescrito** | Tracking com ByteTrack (ID por semáforo), histórico de estado dos últimos 5 frames contra *flickering*, cor do semáforo via HSV, escolha do semáforo **TARGET** alinhado à faixa, frame skipping com cache das detecções, `--imgsz`, `--save` (MP4 com fallback AVI, salva mesmo com CTRL+C), `--display-scale`, `--video`, e escolha automática do modelo (treinado no LISA antes do COCO; OpenVINO → ONNX → `.pt`). Revisão de 13/10/2026: TARGET restrito a semáforos e com casos indeterminados/ambíguos, histórico de cor sem votos repetidos dos quadros pulados, `--model`, `--device`, medição de tempo por quadro e registro JSON de cada execução (versões, pesos, comando, métricas). |
-| `lane_detection.py` (revisão) | **alterado** | Retorna `None` e um status (`ok`/`partial`/`none`/`invalid`) quando não encontra a faixa, em vez do centro da imagem; `--lane-roi-bottom` exclui o capô. |
-| `export_model.py` | **novo** | Exporta o modelo para ONNX ou OpenVINO, com quantização INT8 (`--data` para calibração) e resolução de entrada configurável. Atenção: o INT8 com calibração padrão zerou as detecções. |
-| `cpp_runner/` (`main.cpp`, `CMakeLists.txt`) | **novo** | Esqueleto inicial em C++ com OpenCV DNN: carrega o modelo e executa o *forward*, sem pós-processamento, tracking, faixa ou cor. |
-| `DOCUMENTACAO_MELHORIAS.md` | **novo** | Documentação das melhorias de arquitetura. |
-| `resultados/` | **novo** | Registros JSON das execuções de demonstração (versões, hashes dos pesos, comandos, tempos, contagens). |
-| `requirements-testado.txt` | **novo** | Versões exatas das bibliotecas usadas nas medições. |
-| `.gitignore` | **novo** | Exclui pesos, vídeos e datasets do versionamento. |
-
-Para ver exatamente o que mudou em relação à base: `git diff a271f84 HEAD`.
-
-### Como rodar a versão melhorada
 ```bash
 pip install -r requirements.txt
-python export_model.py --format openvino --imgsz 640   # opcional: ~29% mais rápido na CPU, mesmas detecções
+
+# dataset LISA em data/archive
+python convert_lisa_to_detection.py --stride 5 --test-stride 3
+
+# treino e avaliação no teste
+python train_detection.py --imgsz 960 --patience 0
+python evaluate.py --model runs/detect/train/weights/last.pt --name lisa_960 --imgsz 960 --device 0
+python evaluate.py --model runs/detect/train/weights/last.pt --name lisa_960_tiles2 --imgsz 960 --device 0 --tiles 2
+
+# vídeo (TARGET com faixa ou centro da imagem é o padrão)
 python run_video_detection.py --video seu_video.mp4 --skip-frames 1 --save
-# cada execução grava um registro em resultados/<video>_<data>.json
 ```
-Avaliação com gabarito (teste do LISA) e treino: ver [`docs/roteiro-execucao.md`](docs/roteiro-execucao.md).
 
----
+Passo a passo completo (Colab, Kaggle, avaliação e conferência): [`docs/roteiro-execucao.md`](docs/roteiro-execucao.md).
+Testes: `python -m pytest tests`.
 
-## 🧪 Revisão de dezembro de 2026: avaliação
+## Stack
+Python · Ultralytics (RT-DETR) · OpenCV · OpenVINO / ONNX · NumPy · Pandas · datasets LISA e Bosch Small Traffic Lights
 
-Até aqui o projeto media **velocidade**, mas não **acerto**: nenhuma demo tinha gabarito, e todas usaram o modelo
-pré-treinado no COCO (classe genérica `traffic light`, cor por HSV). Esta revisão cria a régua e corrige o dataset.
-Metodologia completa e resultados: [`docs/avaliacao.md`](docs/avaliacao.md). Passo a passo para rodar: [`docs/roteiro-execucao.md`](docs/roteiro-execucao.md).
+## Origem do projeto e créditos
 
-| Arquivo | Situação | O que faz |
+O projeto passou por três etapas, separadas também no histórico do git:
+
+| Etapa | Autoria | Commits |
 |---|---|---|
-| `convert_lisa_to_detection.py` | **reescrito** | Só caixas BOX (antes misturava BOX e BULB, duas caixas por semáforo); separação **por clipe** (antes aleatória por quadro, com quadros quase idênticos no treino e na validação); sequências oficiais de teste do LISA (`daySequence1/2`, `nightSequence1/2`) só no teste, separadas em dia e noite; `--stride`; `manifest.json` com as contagens. |
-| `evaluate.py`, `eval_metrics.py` | **novos** | Avaliação no teste do LISA: AP50 de detecção, mAP50 por cor, precisão/recall e acerto de cor no ponto de operação do vídeo, recall por tamanho, tempo por imagem. Compara modelos nas mesmas imagens. |
-| `train_detection.py` | **alterado** | Parâmetros por linha de comando (épocas, parada antecipada, fração, dispositivo, semente). |
-| `notebooks/treino_avaliacao_colab.ipynb` | **novo** | Download do LISA, conversão, treino e avaliação numa GPU do Google Colab. |
-| `lane_detection.py` | **alterado** | `LaneTracker`: memória da faixa (borda única + largura lembrada; retenção por até N inferências), sempre com status próprio. Compatível com OpenCV 5. |
-| `run_video_detection.py` | **alterado** | `--lane-memory`, `--target-ref` (faixa, centro da imagem ou faixa com centro como reserva) e `--audit-every` (quadros + CSV para conferir o TARGET à mão). |
-| `color_hsv.py` | **novo** | Cor por HSV separada do script de vídeo (mesmo resultado, verificado), para ser usada também na avaliação. |
-| `resumir_conferencia.py` | **novo** | Precisão e cobertura do TARGET a partir da conferência manual. |
-| `tests/` | **novo** | Testes das métricas, da cor e da memória da faixa (`python -m pytest tests`). |
+| Base: conversor do LISA, treino e inferência em vídeo | Igor Gonçalves ([@Bolodarie](https://github.com/Bolodarie/traffic-lights-pro)) | dez/2025 |
+| Sistema de vídeo: rastreamento ByteTrack, faixa (Canny + Hough), TARGET, cor por HSV, exportação ONNX/OpenVINO, esqueleto em C++ | João Lucas Morais Ortiz ([@JoaoLucasMoraisOrtiz](https://github.com/JoaoLucasMoraisOrtiz/semaforo-paeg)) | out/2026 |
+| Avaliação com gabarito, correção do dataset, ajuste fino, recortes ampliados, conferência do TARGET e intervalos de confiança | Rebeca Ruivo Reis ([@rebecaruivo](https://github.com/rebecaruivo)) | dez/2026 |
+
+Detalhes da etapa de João: [`DOCUMENTACAO_MELHORIAS.md`](DOCUMENTACAO_MELHORIAS.md). Para ver só as minhas mudanças: `git diff 142f6ee HEAD`.
