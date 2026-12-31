@@ -7,6 +7,18 @@ Quando entrei, o sistema media **velocidade**, mas não **acerto**: nenhuma demo
 no COCO e a cor vinha de uma regra de HSV. Meu trabalho foi criar a régua, corrigir o dataset, ajustar o modelo e
 medir cada decisão.
 
+![Semáforos encontrados e com a cor certa: de 41% para 76% de dia e de 26% para 73% à noite](docs/imagens/antes-depois.png)
+
+**Onde está cada coisa:** o código fica em `semaforos/`, uma pasta por etapa, na ordem do trabalho.
+
+| Pasta | O que tem |
+|---|---|
+| [`semaforos/dados`](semaforos/dados) | conversão dos datasets |
+| [`semaforos/treino`](semaforos/treino) | ajuste fino e exportação do modelo |
+| [`semaforos/inferencia`](semaforos/inferencia) | o sistema de vídeo |
+| [`semaforos/avaliacao`](semaforos/avaliacao) | métricas com gabarito |
+| [`resultados`](resultados) · [`docs`](docs) · [`tests`](tests) | números de cada experimento, metodologia e testes |
+
 ## Resultado
 
 Medido nas sequências oficiais de teste do LISA (2.491 imagens de dia, 3.594 de noite).
@@ -23,7 +35,7 @@ Medido nas sequências oficiais de teste do LISA (2.491 imagens de dia, 3.594 de
 - Quando o sistema aponta um TARGET, acerta em **94%** dos casos conferidos, e passou a decidir em **60%** dos quadros com semáforo para o carro (antes 15%).
 - O sistema completo (detecção, rastreamento, faixa e TARGET) roda a ~25 quadros por segundo numa GPU T4.
 
-Metodologia e números completos: [`docs/avaliacao.md`](docs/avaliacao.md). Vídeo curto do sistema rodando: [`demos/`](demos/demo_curta_openvino_fp32_640.mp4).
+Metodologia e números completos: [`docs/avaliacao.md`](docs/avaliacao.md). Vídeo curto do sistema antes do ajuste fino, com o modelo do COCO: [`demos/`](demos/demo_curta_openvino_fp32_640.mp4).
 
 ## O que eu fiz
 
@@ -70,7 +82,7 @@ tests/          testes que rodam sem GPU e sem o dataset
 notebooks/      treino e avaliação no Colab e no Kaggle
 resultados/     números de cada experimento (JSON) e pranchas de erros
 docs/           metodologia, protocolo e como reproduzir
-demos/          vídeo curto do sistema rodando
+demos/          vídeo curto do sistema antes do ajuste fino
 cpp_runner/     esqueleto em C++ para rodar o modelo exportado
 ```
 
