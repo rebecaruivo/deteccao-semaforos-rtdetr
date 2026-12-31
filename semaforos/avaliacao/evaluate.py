@@ -17,10 +17,10 @@ casado com o gabarito. Com ele, bootstrap.py recalcula ICs e compara dois modelo
 o modelo de novo.
 
 Exemplos:
-  python evaluate.py --model rtdetr-l.pt --name coco_hsv
-  python evaluate.py --model runs/detect/train/weights/best.pt --name lisa
-  python evaluate.py --model runs/detect/train/weights/best.pt --color hsv --name lisa_caixa_hsv_cor
-  python evaluate.py --model runs/detect/lisa_960/weights/last.pt --imgsz 960 --splits val --name val_960
+  python -m semaforos.avaliacao.evaluate --model rtdetr-l.pt --name coco_hsv
+  python -m semaforos.avaliacao.evaluate --model runs/detect/train/weights/best.pt --name lisa
+  python -m semaforos.avaliacao.evaluate --model runs/detect/train/weights/best.pt --color hsv --name lisa_caixa_hsv_cor
+  python -m semaforos.avaliacao.evaluate --model runs/detect/lisa_960/weights/last.pt --imgsz 960 --splits val --name val_960
 """
 import argparse
 import datetime
@@ -35,10 +35,10 @@ import time
 import cv2
 import numpy as np
 
-from color_hsv import get_traffic_light_color
-from bootstrap import intervalos
-from eval_metrics import COLORS, Accumulator
-from tiling import predict_tiled
+from semaforos.inferencia.color_hsv import get_traffic_light_color
+from semaforos.avaliacao.bootstrap import intervalos
+from semaforos.avaliacao.eval_metrics import COLORS, Accumulator
+from semaforos.inferencia.tiling import predict_tiled
 
 CLASS_NAMES = {0: "Green", 1: "Red", 2: "Yellow"}   # mesmas classes do conversor
 LIGHT_NAMES = set(COLORS) | {"traffic light"}

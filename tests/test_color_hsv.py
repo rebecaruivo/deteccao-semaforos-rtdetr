@@ -1,6 +1,6 @@
 import cv2
 import numpy as np
-from color_hsv import get_traffic_light_color
+from semaforos.inferencia.color_hsv import get_traffic_light_color
 
 
 def _light(bgr):

@@ -18,7 +18,7 @@ foram feitas no teste. Daqui pra frente, as decisões saem da validação.
 
 1. Avaliar as opções na validação (`evaluate.py --splits val`), que já sai com IC 95%.
 2. Comparar duas opções de forma pareada:
-   `python bootstrap.py resultados/registros_A.json.gz resultados/registros_B.json.gz`.
+   `python -m semaforos.avaliacao.bootstrap resultados/registros_A.json.gz resultados/registros_B.json.gz`.
    Só é diferença real quando o IC 95% de B−A não inclui o zero.
 3. Escolhida a configuração, avaliar uma única vez no teste e reportar esse número com o IC.
 

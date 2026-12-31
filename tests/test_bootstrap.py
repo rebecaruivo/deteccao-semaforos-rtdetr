@@ -2,8 +2,8 @@ import math
 
 import numpy as np
 
-from bootstrap import Registros, amostras, blocos, intervalos
-from eval_metrics import Accumulator, COLORS
+from semaforos.avaliacao.bootstrap import Registros, amostras, blocos, intervalos
+from semaforos.avaliacao.eval_metrics import Accumulator, COLORS
 
 
 def _acumulador_aleatorio(n_imgs=120, seed=1):

@@ -13,8 +13,8 @@ Decisões (ver docs/avaliacao.md):
   o treino fica muito mais curto.
 
 Uso:
-    python convert_lisa_to_detection.py                      # padrão
-    python convert_lisa_to_detection.py --stride 5 --test-stride 3 --symlink
+    python -m semaforos.dados.convert_lisa_to_detection                      # padrão
+    python -m semaforos.dados.convert_lisa_to_detection --stride 5 --test-stride 3 --symlink
 """
 import argparse
 import glob

@@ -1,8 +1,8 @@
 from ultralytics import RTDETR
 import cv2
 import numpy as np
-from lane_detection import detect_ego_lane, LaneTracker
-from color_hsv import get_traffic_light_color
+from semaforos.inferencia.lane_detection import detect_ego_lane, LaneTracker
+from semaforos.inferencia.color_hsv import get_traffic_light_color
 from collections import Counter, deque
 import argparse
 import csv

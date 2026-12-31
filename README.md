@@ -23,7 +23,7 @@ Medido nas sequências oficiais de teste do LISA (2.491 imagens de dia, 3.594 de
 - Quando o sistema aponta um TARGET, acerta em **94%** dos casos conferidos, e passou a decidir em **60%** dos quadros com semáforo para o carro (antes 15%).
 - O sistema completo (detecção, rastreamento, faixa e TARGET) roda a ~25 quadros por segundo numa GPU T4.
 
-Metodologia e números completos: [`docs/avaliacao.md`](docs/avaliacao.md).
+Metodologia e números completos: [`docs/avaliacao.md`](docs/avaliacao.md). Vídeo curto do sistema rodando: [`demos/`](demos/demo_curta_openvino_fp32_640.mp4).
 
 ## O que eu fiz
 
@@ -55,8 +55,24 @@ dos "falsos positivos" do dia são semáforos reais sem anotação: a precisão 
 
 ### 6. Medi a incerteza
 - `bootstrap.py`: intervalo de confiança de 95% por bootstrap **em blocos** (quadros vizinhos não são independentes) e comparação pareada entre configurações.
-- `docs/protocolo_avaliacao.md`: decisões tomadas na validação, teste medido uma vez.
+- `docs/protocolo-avaliacao.md`: decisões tomadas na validação, teste medido uma vez.
 - `convert_bosch_to_detection.py`: conversor do Bosch Small Traffic Lights, com validação por trechos, para ter mais dados independentes e mais semáforos pequenos.
+
+## Estrutura do repositório
+
+```text
+semaforos/
+  dados/        conversão dos datasets LISA e Bosch; montagem dos vídeos de teste
+  treino/       ajuste fino do RT-DETR-L e exportação para ONNX/OpenVINO
+  inferencia/   sistema de vídeo: detecção, recortes ampliados, faixa, cor e TARGET
+  avaliacao/    métricas com gabarito, intervalos de confiança, inspeção de erros, conferência às cegas
+tests/          testes que rodam sem GPU e sem o dataset
+notebooks/      treino e avaliação no Colab e no Kaggle
+resultados/     números de cada experimento (JSON) e pranchas de erros
+docs/           metodologia, protocolo e como reproduzir
+demos/          vídeo curto do sistema rodando
+cpp_runner/     esqueleto em C++ para rodar o modelo exportado
+```
 
 ## Como rodar
 
@@ -64,19 +80,19 @@ dos "falsos positivos" do dia são semáforos reais sem anotação: a precisão 
 pip install -r requirements.txt
 
 # dataset LISA em data/archive
-python convert_lisa_to_detection.py --stride 5 --test-stride 3
+python -m semaforos.dados.convert_lisa_to_detection --stride 5 --test-stride 3
 
 # treino e avaliação no teste
-python train_detection.py --imgsz 960 --patience 0
-python evaluate.py --model runs/detect/train/weights/last.pt --name lisa_960 --imgsz 960 --device 0
-python evaluate.py --model runs/detect/train/weights/last.pt --name lisa_960_tiles2 --imgsz 960 --device 0 --tiles 2
+python -m semaforos.treino.train_detection --imgsz 960 --patience 0
+python -m semaforos.avaliacao.evaluate --model runs/detect/train/weights/last.pt --name lisa_960 --imgsz 960 --device 0
+python -m semaforos.avaliacao.evaluate --model runs/detect/train/weights/last.pt --name lisa_960_tiles2 --imgsz 960 --device 0 --tiles 2
 
 # vídeo (TARGET com faixa ou centro da imagem é o padrão)
-python run_video_detection.py --video seu_video.mp4 --skip-frames 1 --save
+python -m semaforos.inferencia.run_video_detection --video seu_video.mp4 --skip-frames 1 --save
 ```
 
-Passo a passo completo (Colab, Kaggle, avaliação e conferência): [`docs/roteiro-execucao.md`](docs/roteiro-execucao.md).
-Testes: `python -m pytest tests`.
+Passo a passo completo (Colab, Kaggle, avaliação e conferência): [`docs/como-reproduzir.md`](docs/como-reproduzir.md).
+Testes: `python -m pytest`.
 
 ## Stack
 Python · Ultralytics (RT-DETR) · OpenCV · OpenVINO / ONNX · NumPy · Pandas · datasets LISA e Bosch Small Traffic Lights
@@ -91,4 +107,4 @@ O projeto passou por três etapas, separadas também no histórico do git:
 | Sistema de vídeo: rastreamento ByteTrack, faixa (Canny + Hough), TARGET, cor por HSV, exportação ONNX/OpenVINO, esqueleto em C++ | João Lucas Morais Ortiz ([@JoaoLucasMoraisOrtiz](https://github.com/JoaoLucasMoraisOrtiz/semaforo-paeg)) | out/2026 |
 | Avaliação com gabarito, correção do dataset, ajuste fino, recortes ampliados, conferência do TARGET e intervalos de confiança | Rebeca Ruivo Reis ([@rebecaruivo](https://github.com/rebecaruivo)) | dez/2026 |
 
-Detalhes da etapa de João: [`DOCUMENTACAO_MELHORIAS.md`](DOCUMENTACAO_MELHORIAS.md). Para ver só as minhas mudanças: `git diff 142f6ee HEAD`.
+Detalhes da etapa de João: [`docs/sistema-de-video.md`](docs/sistema-de-video.md). Para ver só as minhas mudanças: `git diff 142f6ee HEAD`.

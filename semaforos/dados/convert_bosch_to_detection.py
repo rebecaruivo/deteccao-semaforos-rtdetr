@@ -20,7 +20,7 @@ Decisões:
     blocos reconhecer a sequência e a ordem dos quadros.
 
 Uso (pasta com dataset_train_rgb e dataset_test_rgb extraídos):
-    python convert_bosch_to_detection.py --root data/bosch --out data/bosch_dataset --symlink
+    python -m semaforos.dados.convert_bosch_to_detection --root data/bosch --out data/bosch_dataset --symlink
 
 Treino conjunto LISA + Bosch: ver data_lisa_bosch.yaml gerado na pasta de saída.
 """

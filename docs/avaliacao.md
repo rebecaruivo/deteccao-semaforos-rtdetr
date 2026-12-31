@@ -263,7 +263,7 @@ a coluna `conferencia` olhando cada imagem:
 | `f` | havia um semáforo para a faixa do carro e o sistema ficou indeterminado |
 | `v` | indeterminado, e de fato não havia alvo (certo) |
 
-`python resumir_conferencia.py <csv>` calcula a **precisão do alvo** (dos alvos apontados, quantos eram o
+`python -m semaforos.avaliacao.resumir_conferencia <csv>` calcula a **precisão do alvo** (dos alvos apontados, quantos eram o
 semáforo certo), a **cobertura** (dos quadros com alvo, em quantos ele foi apontado) e o acerto ponta a
 ponta. Para comparar os modos, a conferência deve ser feita **sem saber qual modo gerou cada pasta**.
 

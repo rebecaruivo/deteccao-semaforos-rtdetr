@@ -5,7 +5,7 @@ Códigos da coluna 'conferencia':
   f = havia alvo e o sistema ficou indeterminado                  v = indeterminado e não havia alvo (certo)
 
 Uso:
-  python resumir_conferencia.py resultados/auditoria_<execucao>/conferencia.csv [outro.csv ...]
+  python -m semaforos.avaliacao.resumir_conferencia resultados/auditoria_<execucao>/conferencia.csv [outro.csv ...]
 """
 import csv
 import sys

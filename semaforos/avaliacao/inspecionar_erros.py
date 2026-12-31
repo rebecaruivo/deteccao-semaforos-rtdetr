@@ -9,7 +9,7 @@ Cada recorte mostra a região em volta da caixa (contexto), com a caixa desenhad
 Os recortes são montados em pranchas (grades) em resultados/erros_<nome>_<divisão>/.
 
 Exemplo:
-  python inspecionar_erros.py --model runs/detect/train/weights/best.pt --split test_day --name lisa
+  python -m semaforos.avaliacao.inspecionar_erros --model runs/detect/train/weights/best.pt --split test_day --name lisa
 """
 import argparse
 import os
@@ -18,8 +18,8 @@ import random
 import cv2
 import numpy as np
 
-from eval_metrics import match
-from evaluate import read_labels, image_list
+from semaforos.avaliacao.eval_metrics import match
+from semaforos.avaliacao.evaluate import read_labels, image_list
 
 TILE = 200
 

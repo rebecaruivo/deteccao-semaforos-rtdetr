@@ -5,7 +5,7 @@ com faixas pintadas e semáforos americanos. Servem de vídeo de teste do sistem
 TARGET) em condições mais representativas que a compilação noturna das primeiras demos, e não entram no treino.
 
 Uso:
-  python lisa_sequencia_para_video.py --root data/archive --sequence daySequence1 --out videos/daySequence1.mp4
+  python -m semaforos.dados.lisa_sequencia_para_video --root data/archive --sequence daySequence1 --out videos/daySequence1.mp4
 """
 import argparse
 import glob

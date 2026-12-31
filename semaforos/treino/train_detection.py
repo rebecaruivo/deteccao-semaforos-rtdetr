@@ -5,8 +5,8 @@ Green/Red/Yellow. A validação usa clipes inteiros fora do treino (ver o conver
 teste (daySequence/nightSequence) não é usado aqui: ele só entra no evaluate.py, uma vez.
 
 Exemplos:
-  python train_detection.py                          # GPU 0, 20 épocas
-  python train_detection.py --epochs 3 --fraction 0.1 --device cpu   # teste rápido do fluxo
+  python -m semaforos.treino.train_detection                          # GPU 0, 20 épocas
+  python -m semaforos.treino.train_detection --epochs 3 --fraction 0.1 --device cpu   # teste rápido do fluxo
 """
 import argparse
 import os
