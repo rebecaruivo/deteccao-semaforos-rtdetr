@@ -74,6 +74,30 @@ demos/          vídeo curto do sistema rodando
 cpp_runner/     esqueleto em C++ para rodar o modelo exportado
 ```
 
+### Arquitetura
+
+O código que decide não conhece a biblioteca de detecção nem os arquivos de saída. As dependências apontam para
+`semaforos/dominio.py`, que não importa nada do projeto.
+
+```text
+run_video_detection.py   monta as peças e percorre o vídeo
+        │
+        ▼
+pipeline.py   quadro → Cena (semáforos, cores, faixa e TARGET)
+   ├── detector.py         Adapter: único arquivo que conhece o Ultralytics
+   ├── cor.py              Strategy: cor pela classe do modelo ou por HSV
+   ├── historico.py        votação da cor ao longo do tempo
+   ├── lane_detection.py   faixa do carro, com memória
+   └── alvo.py             regra geométrica do TARGET
+        │
+        ▼
+saidas.py     Observer: vídeo, quadros para conferência e janela recebem cada quadro
+```
+
+- **Adapter:** trocar o RT-DETR por outro detector mexe só em `detector.py`. Vídeo, avaliação e inspeção de erros usam o mesmo adaptador.
+- **Strategy:** é o que permite o experimento de controle da avaliação, com as caixas do modelo novo e a cor do HSV.
+- **Injeção de dependência:** o pipeline recebe as peças prontas, então os testes rodam com um detector falso, sem GPU nem pesos.
+
 ## Como rodar
 
 ```bash

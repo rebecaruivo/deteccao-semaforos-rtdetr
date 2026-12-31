@@ -35,13 +35,15 @@ import time
 import cv2
 import numpy as np
 
-from semaforos.inferencia.color_hsv import get_traffic_light_color
+from semaforos.dados.escrita_yolo import CLASS_NAMES   # mesmas classes dos conversores
+from semaforos.dominio import Deteccao
+from semaforos.inferencia.cor import escolher_estrategia
+from semaforos.inferencia.detector import DetectorRTDETR, ModeloSemSemaforo
 from semaforos.avaliacao.bootstrap import intervalos
-from semaforos.avaliacao.eval_metrics import COLORS, Accumulator
+from semaforos.avaliacao.eval_metrics import Accumulator
 from semaforos.inferencia.tiling import predict_tiled
 
-CLASS_NAMES = {0: "Green", 1: "Red", 2: "Yellow"}   # mesmas classes do conversor
-LIGHT_NAMES = set(COLORS) | {"traffic light"}
+CONF_CURVA = 0.01   # confiança baixa, para traçar a curva precisão x recall inteira
 
 
 def read_labels(label_path, w, h):
@@ -58,6 +60,11 @@ def read_labels(label_path, w, h):
     return boxes, colors
 
 
+def label_path(data_dir, split, image_path):
+    """Gabarito YOLO que corresponde a uma imagem."""
+    return os.path.join(data_dir, split, "labels", os.path.splitext(os.path.basename(image_path))[0] + ".txt")
+
+
 def image_list(data_dir, split, max_images, every):
     paths = sorted(glob.glob(os.path.join(data_dir, split, "images", "*.jpg")) +
                    glob.glob(os.path.join(data_dir, split, "images", "*.png")))
@@ -69,7 +76,63 @@ def fmt(x):
     return "  -  " if x is None or (isinstance(x, float) and math.isnan(x)) else f"{x:.3f}"
 
 
-def main():
+def avaliar_divisao(detector, estrategia_cor, args, split, paths):
+    """Roda o detector nas imagens de uma divisão. Devolve (resumo, registros por imagem)."""
+    acc = Accumulator(iou_thr=args.iou, conf_op=args.conf_op)
+    times = []
+    for i, path in enumerate(paths):
+        img = cv2.imread(path)
+        h, w = img.shape[:2]
+        gt_boxes, gt_colors = read_labels(label_path(args.data, split, path), w, h)
+        t0 = time.perf_counter()
+        # O ponto de operação (conf_op) é aplicado depois, dentro do Accumulator.
+        if args.tiles > 1:
+            boxes, scores, classes = predict_tiled(detector.prever, img, n=args.tiles, overlap=args.tile_overlap)
+        else:
+            boxes, scores, classes = detector.prever(img)
+        times.append(time.perf_counter() - t0)
+        dets = [Deteccao([float(v) for v in b], float(s), detector.nomes[int(c)])
+                for b, s, c in zip(boxes, scores, classes)]
+        acc.add(gt_boxes, gt_colors, [d.caixa for d in dets], [d.confianca for d in dets],
+                [estrategia_cor.cor(img, d) for d in dets], image=os.path.basename(path))
+        if (i + 1) % 200 == 0:
+            print(f"  {split}: {i + 1}/{len(paths)} imagens")
+    summary = acc.summary()
+    ms = np.array(times[1:] or times) * 1000   # descarta a 1ª (aquecimento)
+    summary["latency_ms"] = {"mean": round(float(ms.mean()), 1), "p50": round(float(np.percentile(ms, 50)), 1),
+                             "p95": round(float(np.percentile(ms, 95)), 1)}
+    if args.bootstrap:
+        summary["ic95"] = intervalos(acc.records, args.bloco, args.bootstrap)
+    return summary, acc.records
+
+
+def salvar(report, registros, args):
+    """Grava o relatório e os registros por imagem. Devolve os dois caminhos."""
+    os.makedirs(args.out, exist_ok=True)
+    out_path = os.path.join(args.out, f"avaliacao_{args.name}.json")
+    with open(out_path, "w") as fh:
+        json.dump(report, fh, indent=2, ensure_ascii=False)
+    reg_path = os.path.join(args.out, f"registros_{args.name}.json.gz")
+    with gzip.open(reg_path, "wt", encoding="utf-8") as fh:
+        json.dump({"name": args.name, "args": vars(args), "splits": registros}, fh, ensure_ascii=False)
+    return out_path, reg_path
+
+
+def mostrar(report):
+    print(f"\n{'divisão':<11} {'imgs':>5} {'AP50 det':>9} {'mAP50 cor':>10} {'prec@op':>8} "
+          f"{'rec@op':>7} {'cor ok':>7} {'ms p50':>7}")
+    for split, s in report["splits"].items():
+        op = s["operating_point"]
+        print(f"{split:<11} {s['images']:>5} {fmt(s['ap50_detection_any_color']):>9} {fmt(s['map50_color']):>10} "
+              f"{fmt(op['precision']):>8} {fmt(op['recall']):>7} {fmt(op['color_accuracy_on_matched']):>7} "
+              f"{s['latency_ms']['p50']:>7}")
+    for split, s in report["splits"].items():
+        if "ic95" in s:
+            m = s["ic95"]["metricas"]["e2e"]
+            print(f"{split}: encontrado + cor certa = {m['valor']:.3f}, IC 95% [{m['ic95'][0]:.3f}, {m['ic95'][1]:.3f}]")
+
+
+def ler_argumentos(argv=None):
     p = argparse.ArgumentParser(description="Avaliação no teste do LISA (dia e noite separados)")
     p.add_argument("--model", required=True, help="Pesos .pt ou pasta/arquivo exportado (OpenVINO/ONNX)")
     p.add_argument("--name", required=True, help="Nome curto do experimento (vai no nome do arquivo de saída)")
@@ -89,32 +152,24 @@ def main():
     p.add_argument("--bootstrap", type=int, default=1000, help="Amostras bootstrap para o IC 95%% (0 = sem IC)")
     p.add_argument("--bloco", type=int, default=50, help="Imagens consecutivas por bloco no bootstrap")
     p.add_argument("--out", default="resultados")
-    args = p.parse_args()
+    return p.parse_args(argv)
 
-    from ultralytics import RTDETR  # import tardio: o resto do módulo roda sem Ultralytics
-    model = RTDETR(args.model)
-    names = model.names
-    light_ids = [cid for cid, n in names.items() if n in LIGHT_NAMES]
-    if not light_ids:
-        sys.exit(f"O modelo não tem classe de semáforo: {names}")
-    has_color_classes = any(names[c] in COLORS for c in light_ids)
-    color_source = "modelo" if (has_color_classes and args.color == "auto") else "hsv"
-    print(f"Modelo: {args.model} | classes de semáforo: {[names[c] for c in light_ids]} | cor: {color_source}")
 
-    def predict_fn(image):
-        res = model.predict(image, conf=0.01, imgsz=args.imgsz, device=args.device,
-                            classes=light_ids, verbose=False)[0]
-        if res.boxes is None or not len(res.boxes):
-            return np.zeros((0, 4)), np.zeros(0), np.zeros(0, dtype=int)
-        return (res.boxes.xyxy.cpu().numpy(), res.boxes.conf.cpu().numpy(),
-                np.array(res.boxes.cls.int().cpu().tolist(), dtype=int))
+def main(argv=None):
+    args = ler_argumentos(argv)
+    try:
+        detector = DetectorRTDETR(args.model, args.imgsz, args.device, conf=CONF_CURVA)
+    except ModeloSemSemaforo as erro:
+        sys.exit(str(erro))
+    estrategia_cor = escolher_estrategia(detector.sabe_cor, args.color)
+    print(f"Modelo: {args.model} | classes de semáforo: {detector.classes} | cor: {estrategia_cor.nome}")
 
     report = {
         "timestamp": datetime.datetime.now().isoformat(timespec="seconds"),
         "command": " ".join(["python"] + sys.argv),
         "args": vars(args),
-        "model_classes": {int(k): v for k, v in names.items()},
-        "color_source": color_source,
+        "model_classes": {int(k): v for k, v in detector.nomes.items()},
+        "color_source": estrategia_cor.nome,
         "splits": {},
     }
     registros = {}
@@ -123,59 +178,10 @@ def main():
         if not paths:
             print(f"Aviso: nenhuma imagem em {args.data}/{split}/images")
             continue
-        acc = Accumulator(iou_thr=args.iou, conf_op=args.conf_op)
-        times = []
-        for i, path in enumerate(paths):
-            img = cv2.imread(path)
-            h, w = img.shape[:2]
-            label = os.path.join(args.data, split, "labels", os.path.splitext(os.path.basename(path))[0] + ".txt")
-            gt_boxes, gt_colors = read_labels(label, w, h)
-            t0 = time.perf_counter()
-            # Confiança baixa para traçar a curva precisão x recall inteira; o ponto de
-            # operação (conf_op) é aplicado depois, dentro do Accumulator.
-            if args.tiles > 1:
-                boxes, scores, classes = predict_tiled(predict_fn, img, n=args.tiles, overlap=args.tile_overlap)
-            else:
-                boxes, scores, classes = predict_fn(img)
-            times.append(time.perf_counter() - t0)
-            det_boxes, det_scores, det_colors = [], [], []
-            for box, score, cls in zip(boxes, scores, classes):
-                cls = int(cls)
-                color = names[cls] if color_source == "modelo" else get_traffic_light_color(img, box)
-                det_boxes.append([float(v) for v in box])
-                det_scores.append(float(score))
-                det_colors.append(color)
-            acc.add(gt_boxes, gt_colors, det_boxes, det_scores, det_colors, image=os.path.basename(path))
-            if (i + 1) % 200 == 0:
-                print(f"  {split}: {i + 1}/{len(paths)} imagens")
-        summary = acc.summary()
-        ms = np.array(times[1:] or times) * 1000   # descarta a 1ª (aquecimento)
-        summary["latency_ms"] = {"mean": round(float(ms.mean()), 1), "p50": round(float(np.percentile(ms, 50)), 1),
-                                 "p95": round(float(np.percentile(ms, 95)), 1)}
-        if args.bootstrap:
-            summary["ic95"] = intervalos(acc.records, args.bloco, args.bootstrap)
-        report["splits"][split] = summary
-        registros[split] = acc.records
+        report["splits"][split], registros[split] = avaliar_divisao(detector, estrategia_cor, args, split, paths)
 
-    os.makedirs(args.out, exist_ok=True)
-    out_path = os.path.join(args.out, f"avaliacao_{args.name}.json")
-    with open(out_path, "w") as fh:
-        json.dump(report, fh, indent=2, ensure_ascii=False)
-    reg_path = os.path.join(args.out, f"registros_{args.name}.json.gz")
-    with gzip.open(reg_path, "wt", encoding="utf-8") as fh:
-        json.dump({"name": args.name, "args": vars(args), "splits": registros}, fh, ensure_ascii=False)
-
-    print(f"\n{'divisão':<11} {'imgs':>5} {'AP50 det':>9} {'mAP50 cor':>10} {'prec@op':>8} "
-          f"{'rec@op':>7} {'cor ok':>7} {'ms p50':>7}")
-    for split, s in report["splits"].items():
-        op = s["operating_point"]
-        print(f"{split:<11} {s['images']:>5} {fmt(s['ap50_detection_any_color']):>9} {fmt(s['map50_color']):>10} "
-              f"{fmt(op['precision']):>8} {fmt(op['recall']):>7} {fmt(op['color_accuracy_on_matched']):>7} "
-              f"{s['latency_ms']['p50']:>7}")
-    for split, s in report["splits"].items():
-        if "ic95" in s:
-            m = s["ic95"]["metricas"]["e2e"]
-            print(f"{split}: encontrado + cor certa = {m['valor']:.3f}, IC 95% [{m['ic95'][0]:.3f}, {m['ic95'][1]:.3f}]")
+    out_path, reg_path = salvar(report, registros, args)
+    mostrar(report)
     print(f"\nRelatório completo: {out_path}\nRegistros por imagem: {reg_path}")
 
 
