@@ -9,9 +9,9 @@
 3) resumir: junta com a chave e calcula as métricas por modo (mesmas de resumir_conferencia.py).
 
 Uso:
-  python conferencia_cega.py preparar resultados/auditoria_A resultados/auditoria_B resultados/auditoria_C \\
+  python -m semaforos.avaliacao.conferencia_cega preparar resultados/auditoria_A resultados/auditoria_B resultados/auditoria_C \\
       --out resultados/conferencia_cega
-  python conferencia_cega.py resumir resultados/conferencia_cega
+  python -m semaforos.avaliacao.conferencia_cega resumir resultados/conferencia_cega
 """
 import argparse
 import csv
@@ -20,7 +20,7 @@ import random
 import shutil
 from collections import defaultdict
 
-from resumir_conferencia import CODES, pct
+from semaforos.avaliacao.resumir_conferencia import CODES, pct
 
 
 def preparar(dirs, out, seed):

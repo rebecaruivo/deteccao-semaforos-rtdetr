@@ -1,6 +1,6 @@
 import cv2
 import numpy as np
-from lane_detection import LaneTracker, detect_ego_lane
+from semaforos.inferencia.lane_detection import LaneTracker, detect_ego_lane
 
 W, H = 720, 1280
 

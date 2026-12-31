@@ -1,6 +1,6 @@
 import math
 import numpy as np
-from eval_metrics import iou_matrix, match, average_precision, Accumulator
+from semaforos.avaliacao.eval_metrics import iou_matrix, match, average_precision, Accumulator
 
 
 def test_iou_basico():

@@ -15,9 +15,9 @@ resultado). Para isso só treinando com outras sementes.
 
 Uso:
   # IC de um modelo
-  python bootstrap.py resultados/registros_lisa_960.json.gz
+  python -m semaforos.avaliacao.bootstrap resultados/registros_lisa_960.json.gz
   # comparação pareada: as mesmas amostras sorteadas para os dois modelos
-  python bootstrap.py resultados/registros_lisa_960.json.gz resultados/registros_lisa_960_tiles2.json.gz
+  python -m semaforos.avaliacao.bootstrap resultados/registros_lisa_960.json.gz resultados/registros_lisa_960_tiles2.json.gz
 """
 import argparse
 import gzip
@@ -28,7 +28,7 @@ from collections import defaultdict
 
 import numpy as np
 
-from eval_metrics import COLORS, SIZE_BINS, average_precision
+from semaforos.avaliacao.eval_metrics import COLORS, SIZE_BINS, average_precision
 
 FRAME_RE = re.compile(r'^(?P<clip>.+?)--(?P<frame>\d+)\.')
 COLOR_IDX = {c: i for i, c in enumerate(COLORS)}

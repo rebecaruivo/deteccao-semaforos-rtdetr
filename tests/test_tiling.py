@@ -1,5 +1,5 @@
 import numpy as np
-from tiling import tile_windows, merge_detections, predict_tiled
+from semaforos.inferencia.tiling import tile_windows, merge_detections, predict_tiled
 
 
 def test_janelas_cobrem_a_imagem_com_sobreposicao():

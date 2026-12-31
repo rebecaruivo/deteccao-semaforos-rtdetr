@@ -20,21 +20,20 @@ Decisões:
     blocos reconhecer a sequência e a ordem dos quadros.
 
 Uso (pasta com dataset_train_rgb e dataset_test_rgb extraídos):
-    python convert_bosch_to_detection.py --root data/bosch --out data/bosch_dataset --symlink
+    python -m semaforos.dados.convert_bosch_to_detection --root data/bosch --out data/bosch_dataset --symlink
 
 Treino conjunto LISA + Bosch: ver data_lisa_bosch.yaml gerado na pasta de saída.
 """
 import argparse
 import glob
-import json
 import os
 import re
-import shutil
 from collections import Counter, defaultdict
 
 import yaml
 
-CLASS_NAMES = {0: 'Green', 1: 'Red', 2: 'Yellow'}
+from semaforos.dados.escrita_yolo import CLASS_NAMES, DatasetYOLO
+
 PREFIX = (('Green', 0), ('Red', 1), ('Yellow', 2))
 W_IMG, H_IMG = 1280, 720
 
@@ -91,6 +90,38 @@ def sequence_of(path, kind):
     return 'bosch_' + re.sub(r'[^0-9A-Za-z]+', '', parent.replace('_bag', ''))
 
 
+def frame_num(path):
+    digits = re.sub(r'\D', '', os.path.splitext(os.path.basename(path))[0])
+    return int(digits) if digits else 0
+
+
+def separar_validacao(entries, val_every, bloco, margem):
+    """Trechos de validação dentro de cada gravação, em ordem de quadro.
+
+    Devolve ({caminho: 'train', 'val' ou None}, imagens por gravação, nº de trechos, nº de descartadas).
+    None marca os vizinhos de um trecho de validação, que ficam fora do treino.
+    """
+    split_of_path, by_seq = {}, defaultdict(list)
+    for kind, p, _ in entries:
+        if kind == 'train':
+            by_seq[sequence_of(p, 'train')].append(p)
+    n_val_blocks = n_dropped = 0
+    for paths in by_seq.values():
+        paths.sort(key=frame_num)
+        n = len(paths)
+        is_val = [((i // bloco) % val_every) == val_every // 2 for i in range(n)]
+        for i, p in enumerate(paths):
+            if is_val[i]:
+                split_of_path[p] = 'val'
+            elif any(is_val[j] for j in range(max(0, i - margem), min(n, i + margem + 1))):
+                split_of_path[p] = None
+                n_dropped += 1
+            else:
+                split_of_path[p] = 'train'
+        n_val_blocks += len({i // bloco for i in range(n) if is_val[i]})
+    return split_of_path, by_seq, n_val_blocks, n_dropped
+
+
 def main():
     ap = argparse.ArgumentParser(description='Bosch Small Traffic Lights -> YOLO, separado por gravação')
     ap.add_argument('--root', default='data/bosch', help='Pasta com o BSTLD extraído (train.yaml, test.yaml, rgb/)')
@@ -124,36 +155,10 @@ def main():
             entries.append((kind, p, e.get('boxes', [])))
         print(f"{yname}: {len(data)} entradas, {missing} sem imagem no disco")
 
-    def frame_num(path):
-        digits = re.sub(r'\D', '', os.path.splitext(os.path.basename(path))[0])
-        return int(digits) if digits else 0
+    split_of_path, by_seq, n_val_blocks, n_dropped = separar_validacao(entries, args.val_every, args.bloco, args.margem)
 
-    # Trechos de validação: dentro de cada gravação, em ordem de quadro
-    split_of_path, by_seq = {}, defaultdict(list)
-    for kind, p, _ in entries:
-        if kind == 'train':
-            by_seq[sequence_of(p, 'train')].append(p)
-    n_val_blocks = n_dropped = 0
-    for seq, paths in by_seq.items():
-        paths.sort(key=frame_num)
-        n = len(paths)
-        is_val = [((i // args.bloco) % args.val_every) == args.val_every // 2 for i in range(n)]
-        for i, p in enumerate(paths):
-            if is_val[i]:
-                split_of_path[p] = 'val'
-            elif any(is_val[j] for j in range(max(0, i - args.margem), min(n, i + args.margem + 1))):
-                split_of_path[p] = None          # vizinho de um trecho de validação: fora
-                n_dropped += 1
-            else:
-                split_of_path[p] = 'train'
-        n_val_blocks += len({i // args.bloco for i in range(n) if is_val[i]})
-
-    if os.path.exists(args.out):
-        shutil.rmtree(args.out)
     splits = ('train', 'val', 'test_bosch')
-    for s in splits:
-        os.makedirs(os.path.join(args.out, s, 'images'), exist_ok=True)
-        os.makedirs(os.path.join(args.out, s, 'labels'), exist_ok=True)
+    dataset = DatasetYOLO(args.out, splits, args.symlink)
 
     stats = {s: {'images': 0, 'boxes': Counter(), 'sequences': set()} for s in splits}
     ignored = Counter()
@@ -169,44 +174,35 @@ def main():
             split = split_of_path[path]
             if split is None:
                 continue
-        lines = []
+        caixas = []
         for b in boxes:
             cls = class_of(b['label'])
             bb = to_yolo(b) if cls is not None else None
             if bb is None:
                 ignored[b['label']] += 1
                 continue
-            lines.append(f"{cls} {bb[0]:.6f} {bb[1]:.6f} {bb[2]:.6f} {bb[3]:.6f}")
+            caixas.append((cls, bb))
             stats[split]['boxes'][CLASS_NAMES[cls]] += 1
         frame = re.sub(r'\D', '', os.path.splitext(os.path.basename(path))[0]) or '0'
         base = f"{seq}--{int(frame):06d}"
-        dst = os.path.join(args.out, split, 'images', base + '.png')
-        if args.symlink:
-            os.symlink(os.path.abspath(path), dst)
-        else:
-            shutil.copy(path, dst)
-        with open(os.path.join(args.out, split, 'labels', base + '.txt'), 'w') as fh:
-            fh.write('\n'.join(lines) + ('\n' if lines else ''))
+        dataset.adicionar(split, path, base + '.png', caixas)
         stats[split]['images'] += 1
         stats[split]['sequences'].add(seq)
 
     out_abs = os.path.abspath(args.out)
     lisa_abs = os.path.abspath(args.lisa)
-    names = ''.join(f"  {i}: {n}\n" for i, n in CLASS_NAMES.items())
-    with open(os.path.join(args.out, 'data.yaml'), 'w') as fh:
-        fh.write(f"path: {out_abs}\ntrain: train/images\nval: val/images\ntest: test_bosch/images\n\nnames:\n{names}")
+    dataset.gravar_yaml('data.yaml', f"path: {out_abs}\ntrain: train/images\nval: val/images\ntest: test_bosch/images\n")
     # Treino conjunto: caminhos absolutos para as duas pastas
-    with open(os.path.join(args.out, 'data_lisa_bosch.yaml'), 'w') as fh:
-        fh.write(f"train:\n  - {lisa_abs}/train/images\n  - {out_abs}/train/images\n"
-                 f"val:\n  - {lisa_abs}/val/images\n  - {out_abs}/val/images\n\nnames:\n{names}")
+    dataset.gravar_yaml('data_lisa_bosch.yaml',
+                        f"train:\n  - {lisa_abs}/train/images\n  - {out_abs}/train/images\n"
+                        f"val:\n  - {lisa_abs}/val/images\n  - {out_abs}/val/images\n")
 
     manifest = {'val_every': args.val_every, 'bloco': args.bloco, 'margem': args.margem,
                 'test_stride': args.test_stride, 'train_recordings': len(by_seq),
                 'val_blocks': n_val_blocks, 'dropped_margin_images': n_dropped, 'ignored_labels': dict(ignored),
                 'splits': {s: {'images': v['images'], 'boxes': dict(v['boxes']), 'sequences': len(v['sequences'])}
                            for s, v in stats.items()}}
-    with open(os.path.join(args.out, 'manifest.json'), 'w') as fh:
-        json.dump(manifest, fh, indent=2, ensure_ascii=False)
+    dataset.gravar_manifesto(manifest)
     print("\nResumo (imagens | caixas por cor | gravações):")
     for s in splits:
         v = stats[s]

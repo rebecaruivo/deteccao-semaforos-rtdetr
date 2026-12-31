@@ -11,7 +11,9 @@ from collections import Counter
 
 import numpy as np
 
-COLORS = ("Green", "Red", "Yellow")
+from semaforos.dominio import CORES
+
+COLORS = CORES
 SIZE_BINS = ((0, 20, "pequeno (<20 px)"), (20, 40, "medio (20-40 px)"), (40, 1e9, "grande (>=40 px)"))
 
 

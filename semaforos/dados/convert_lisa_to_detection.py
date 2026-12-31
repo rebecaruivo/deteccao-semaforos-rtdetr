@@ -13,19 +13,19 @@ Decisões (ver docs/avaliacao.md):
   o treino fica muito mais curto.
 
 Uso:
-    python convert_lisa_to_detection.py                      # padrão
-    python convert_lisa_to_detection.py --stride 5 --test-stride 3 --symlink
+    python -m semaforos.dados.convert_lisa_to_detection                      # padrão
+    python -m semaforos.dados.convert_lisa_to_detection --stride 5 --test-stride 3 --symlink
 """
 import argparse
 import glob
-import json
 import os
 import re
-import shutil
 from collections import Counter, defaultdict
 
 import cv2
 import pandas as pd
+
+from semaforos.dados.escrita_yolo import CLASS_NAMES, DatasetYOLO
 
 try:
     from tqdm import tqdm
@@ -39,7 +39,6 @@ CLASS_MAP = {
     'stop': 1, 'stopLeft': 1,
     'warning': 2, 'warningLeft': 2,
 }
-CLASS_NAMES = {0: 'Green', 1: 'Red', 2: 'Yellow'}
 
 TEST_CLIPS = {'daySequence1', 'daySequence2', 'nightSequence1', 'nightSequence2'}
 # Clipes de treino separados para validação (o "simulado": é nela que se decide resolução,
@@ -162,12 +161,8 @@ def main():
     if found_val != val_clips:
         print(f"Aviso: clipes de validação não encontrados: {sorted(val_clips - found_val)}")
 
-    if os.path.exists(args.out):
-        shutil.rmtree(args.out)
     splits = ['train', 'val', 'test_day', 'test_night']
-    for split in splits:
-        os.makedirs(os.path.join(args.out, split, 'images'), exist_ok=True)
-        os.makedirs(os.path.join(args.out, split, 'labels'), exist_ok=True)
+    dataset = DatasetYOLO(args.out, splits, args.symlink)
 
     stats = {s: {'images': 0, 'boxes': Counter(), 'clips': set()} for s in splits}
     per_clip = defaultdict(lambda: {'split': None, 'images': 0, 'boxes': 0})
@@ -184,7 +179,7 @@ def main():
             if img is None:
                 continue
             h_img, w_img = img.shape[:2]
-            lines = []
+            caixas = []
             for _, row in img_df.iterrows():
                 bbox = to_yolo(row['Upper left corner X'], row['Upper left corner Y'],
                                row['Lower right corner X'], row['Lower right corner Y'], w_img, h_img)
@@ -192,33 +187,24 @@ def main():
                     skipped_boxes += 1
                     continue
                 cls = CLASS_MAP[row['Annotation tag']]
-                lines.append(f"{cls} {bbox[0]:.6f} {bbox[1]:.6f} {bbox[2]:.6f} {bbox[3]:.6f}")
+                caixas.append((cls, bbox))
                 stats[split]['boxes'][CLASS_NAMES[cls]] += 1
             # Os nomes do LISA já são únicos por clipe ("dayClip1--00042.jpg").
-            dst = os.path.join(args.out, split, 'images', basename)
-            if args.symlink:
-                os.symlink(os.path.abspath(src), dst)
-            else:
-                shutil.copy(src, dst)
-            label = os.path.join(args.out, split, 'labels', os.path.splitext(basename)[0] + '.txt')
-            with open(label, 'w') as fh:
-                fh.write('\n'.join(lines) + ('\n' if lines else ''))
+            dataset.adicionar(split, src, basename, caixas)
             stats[split]['images'] += 1
             stats[split]['clips'].add(clip)
             per_clip[clip]['split'] = split
             per_clip[clip]['images'] += 1
-            per_clip[clip]['boxes'] += len(lines)
+            per_clip[clip]['boxes'] += len(caixas)
 
     out_abs = os.path.abspath(args.out)
-    names_yaml = ''.join(f"  {i}: {n}\n" for i, n in CLASS_NAMES.items())
     yamls = {
         'data.yaml': "train: train/images\nval: val/images\ntest: [test_day/images, test_night/images]\n",
         'data_test_day.yaml': "train: train/images\nval: val/images\ntest: test_day/images\n",
         'data_test_night.yaml': "train: train/images\nval: val/images\ntest: test_night/images\n",
     }
     for name, body in yamls.items():
-        with open(os.path.join(args.out, name), 'w') as fh:
-            fh.write(f"path: {out_abs}\n{body}\nnames:\n{names_yaml}")
+        dataset.gravar_yaml(name, f"path: {out_abs}\n{body}")
 
     manifest = {
         'annotation': args.annotation, 'stride': args.stride, 'test_stride': args.test_stride,
@@ -229,8 +215,7 @@ def main():
                    for s, v in stats.items()},
         'per_clip': dict(sorted(per_clip.items())),
     }
-    with open(os.path.join(args.out, 'manifest.json'), 'w') as fh:
-        json.dump(manifest, fh, indent=2, ensure_ascii=False)
+    dataset.gravar_manifesto(manifest)
 
     print("\nResumo (imagens | caixas por cor | clipes):")
     for s in splits:

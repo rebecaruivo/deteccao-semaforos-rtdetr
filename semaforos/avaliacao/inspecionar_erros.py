@@ -9,7 +9,7 @@ Cada recorte mostra a região em volta da caixa (contexto), com a caixa desenhad
 Os recortes são montados em pranchas (grades) em resultados/erros_<nome>_<divisão>/.
 
 Exemplo:
-  python inspecionar_erros.py --model runs/detect/train/weights/best.pt --split test_day --name lisa
+  python -m semaforos.avaliacao.inspecionar_erros --model runs/detect/train/weights/best.pt --split test_day --name lisa
 """
 import argparse
 import os
@@ -18,8 +18,9 @@ import random
 import cv2
 import numpy as np
 
-from eval_metrics import match
-from evaluate import read_labels, image_list
+from semaforos.avaliacao.eval_metrics import match
+from semaforos.avaliacao.evaluate import image_list, label_path, read_labels
+from semaforos.inferencia.detector import DetectorRTDETR
 
 TILE = 200
 
@@ -63,10 +64,7 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
 
-    from ultralytics import RTDETR
-    model = RTDETR(args.model)
-    names = model.names
-    light_ids = [c for c, n in names.items() if n in {"Green", "Red", "Yellow", "traffic light"}]
+    detector = DetectorRTDETR(args.model, args.imgsz, args.device, args.conf)
 
     paths = image_list(args.data, args.split, 0, 1)
     random.Random(args.seed).shuffle(paths)
@@ -76,18 +74,13 @@ def main():
     for path in paths:
         img = cv2.imread(path)
         h, w = img.shape[:2]
-        label = os.path.join(args.data, args.split, "labels", os.path.splitext(os.path.basename(path))[0] + ".txt")
-        gt_boxes, gt_colors = read_labels(label, w, h)
-        res = model.predict(img, conf=args.conf, imgsz=args.imgsz, device=args.device,
-                            classes=light_ids, verbose=False)[0]
-        boxes = res.boxes.xyxy.cpu().numpy().tolist() if res.boxes is not None else []
-        scores = res.boxes.conf.cpu().numpy().tolist() if res.boxes is not None else []
-        classes = res.boxes.cls.int().cpu().tolist() if res.boxes is not None else []
+        gt_boxes, gt_colors = read_labels(label_path(args.data, args.split, path), w, h)
+        boxes, scores, classes = (v.tolist() for v in detector.prever(img))
         assigned = match(boxes, scores, gt_boxes, args.iou)
         found = set(int(g) for g in assigned if g >= 0)
         for b, s, c, g in zip(boxes, scores, classes, assigned):
             if g < 0 and len(fp_tiles) < args.per_type:
-                fp_tiles.append(crop_with_context(img, b, (0, 0, 255), f"FP {names[c]} {s:.2f}"))
+                fp_tiles.append(crop_with_context(img, b, (0, 0, 255), f"FP {detector.nomes[c]} {s:.2f}"))
         for i, (b, col) in enumerate(zip(gt_boxes, gt_colors)):
             if i not in found and len(fn_tiles) < args.per_type:
                 fn_tiles.append(crop_with_context(img, b, (255, 0, 0), f"FN {col} h={int(b[3] - b[1])}px"))

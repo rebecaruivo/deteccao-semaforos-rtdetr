@@ -1,0 +1,20 @@
+name: Testes
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Os testes usam um detector falso: não precisam de Ultralytics, PyTorch nem GPU.
+      - run: pip install pytest numpy opencv-python-headless
+      - run: python -m pytest
